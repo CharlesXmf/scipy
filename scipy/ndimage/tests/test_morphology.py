@@ -3108,6 +3108,15 @@ def test_distance_transform_cdt_invalid_metric(xp):
                                        metric="garbage")
 
 
+@make_xp_test_case(ndimage.distance_transform_cdt)
+@pytest.mark.parametrize('metric', [None, 1, 1.0, np.array(1)])
+def test_distance_transform_cdt_scalar_metric(xp, metric):
+    # gh-27211: a scalar has no axes, so the old per-axis length check did
+    # not run and the C implementation segfaulted.
+    with pytest.raises(ValueError, match='metric sizes must be equal to 3'):
+        ndimage.distance_transform_cdt(xp.ones((5, 5)), metric=metric)
+
+
 def _byteswapped_output(shape, dtype):
     """Output array with non-native byte order, so NumPy has to copy it."""
     return np.zeros(shape, dtype=np.dtype(dtype).newbyteorder())

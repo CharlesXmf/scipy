@@ -2372,9 +2372,10 @@ def distance_transform_cdt(input, metric='chessboard', return_distances=True,
             metric = np.asarray(metric)
         except Exception as e:
             raise ValueError('invalid metric provided') from e
-        for s in metric.shape:
-            if s != 3:
-                raise ValueError('metric sizes must be equal to 3')
+        # gh-27211: a scalar metric has shape (), so a per-axis size check
+        # never runs and the C code segfaults reading input.ndim sizes.
+        if metric.shape != (3,) * input.ndim:
+            raise ValueError('metric sizes must be equal to 3')
 
     if not metric.flags.contiguous:
         metric = metric.copy()
