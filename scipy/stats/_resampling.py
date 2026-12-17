@@ -694,6 +694,26 @@ def bootstrap(data, statistic, *, n_resamples=9999, batch=None,
                            standard_error=standard_error)
 
 
+def _null_equality_tolerance(observed, xp):
+    """Tolerance for treating null-distribution values as equal to `observed`.
+
+    Real floating statistics use a mixed absolute/relative tolerance
+    ``max(eps, abs(eps * observed))`` with ``eps = 100 * finfo.eps``.
+    The absolute floor keeps the tolerance from vanishing when `observed`
+    is ~0 (gh-27238), matching the documented
+    ``max(1e-14, abs(r)*1e-14)`` for float64. When ``|observed| >= 1``
+    the relative term dominates, so large-scale statistics are unchanged.
+    Integer statistics are compared exactly (tolerance 0). Statistics
+    whose natural scale is much smaller than ``eps`` (~2e-14 for float64)
+    may be treated as tied more often; inspect the null distribution if
+    that is a concern.
+    """
+    if not xp.isdtype(observed.dtype, "real floating"):
+        return 0
+    eps = xp.finfo(observed.dtype).eps * 100
+    return xp.maximum(xp.abs(eps * observed), eps)
+
+
 def _monte_carlo_test_iv(data, rvs, statistic, vectorized, n_resamples,
                          batch, alternative, axis):
     """Input validation for `monte_carlo_test`."""
@@ -879,11 +899,11 @@ def monte_carlo_test(data, rvs, statistic, *, vectorized=None,
         theoretical values would be exactly equal. In some cases, this could
         lead to a large error in the calculated p-value. `monte_carlo_test`
         guards against this by considering elements in the null distribution
-        that are "close" (within a relative tolerance of 100 times the
-        floating point epsilon of inexact dtypes) to the observed
-        value of the test statistic as equal to the observed value of the
-        test statistic. However, the user is advised to inspect the null
-        distribution to assess whether this method of comparison is
+        that are "close" (within a mixed absolute/relative tolerance of
+        100 times the floating point epsilon of inexact dtypes) to the
+        observed value of the test statistic as equal to the observed value
+        of the test statistic. However, the user is advised to inspect the
+        null distribution to assess whether this method of comparison is
         appropriate, and if not, calculate the p-value manually.
 
     References
@@ -981,11 +1001,7 @@ def monte_carlo_test(data, rvs, statistic, *, vectorized=None,
     null_distribution = xp.concat(null_distribution)
     null_distribution = xp.reshape(null_distribution, (-1,) + (1,)*observed.ndim)
 
-    # relative tolerance for detecting numerically distinct but
-    # theoretically equal values in the null distribution
-    eps =  (0 if not xp.isdtype(observed.dtype, ('real floating'))
-            else xp.finfo(observed.dtype).eps*100)
-    gamma = xp.abs(eps * observed)
+    gamma = _null_equality_tolerance(observed, xp)
 
     def less(null_distribution, observed):
         cmps = null_distribution <= observed + gamma
@@ -1939,11 +1955,11 @@ def permutation_test(data, statistic, *, permutation_type='independent',
         theoretical values would be exactly equal. In some cases, this could
         lead to a large error in the calculated p-value. `permutation_test`
         guards against this by considering elements in the null distribution
-        that are "close" (within a relative tolerance of 100 times the
-        floating point epsilon of inexact dtypes) to the observed
-        value of the test statistic as equal to the observed value of the
-        test statistic. However, the user is advised to inspect the null
-        distribution to assess whether this method of comparison is
+        that are "close" (within a mixed absolute/relative tolerance of
+        100 times the floating point epsilon of inexact dtypes) to the
+        observed value of the test statistic as equal to the observed value
+        of the test statistic. However, the user is advised to inspect the
+        null distribution to assess whether this method of comparison is
         appropriate, and if not, calculate the p-value manually. See example
         below.
 
@@ -2120,11 +2136,7 @@ def permutation_test(data, statistic, *, permutation_type='independent',
     # See References [2] and [3]
     adjustment = 0 if exact_test else 1
 
-    # relative tolerance for detecting numerically distinct but
-    # theoretically equal values in the null distribution
-    eps =  (0 if not xp.isdtype(observed.dtype, 'real floating')
-            else xp.finfo(observed.dtype).eps*100)
-    gamma = xp.abs(eps * observed)
+    gamma = _null_equality_tolerance(observed, xp)
 
     def less(null_distribution, observed):
         cmps = null_distribution <= observed + gamma

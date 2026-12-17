@@ -2004,6 +2004,29 @@ class TestPermutationTest:
         # cor.test(x, y, alternative = "t", method = "spearman")  # 0.333333333
         # cor.test(x, y, alternative = "t", method = "kendall")  # 0.333333333
 
+    @pytest.mark.fail_slow(2)
+    @pytest.mark.skip_xp_backends(cpu_only=True, exceptions=['cupy', 'jax.numpy'])
+    @pytest.mark.parametrize('y', (
+        [0., 0., 2., 0., 1., 1.],
+        [0., 1., 1., 2., 0., 0.],
+    ))
+    def test_zero_correlation_pvalue_gh27238(self, y, xp):
+        # Observed Pearson r is theoretically 0 but may round to ~1e-16.
+        # A purely relative tolerance would vanish; the p-value should be 1.
+        # See gh-27238.
+        x = xp.asarray([0., 0., 0., 1., 1., 1.], dtype=xp.float64)
+        y = xp.asarray(y, dtype=xp.float64)
+
+        def statistic(x, y, axis):
+            return stats.pearsonr(x, y, axis=axis).statistic
+
+        res = stats.permutation_test((x, y), statistic,
+                                     permutation_type='pairings',
+                                     n_resamples=xp.inf, alternative='two-sided')
+        xp_assert_close(res.statistic, xp.asarray(0., dtype=xp.float64),
+                        atol=1e-15)
+        xp_assert_close(res.pvalue, xp.asarray(1., dtype=xp.float64))
+
     def test_nan_statistic(self, xp):
         # Where the observed statistic is NaN, the p-value should be NaN
         # (Whether a single NaN in the permutation distribution should make the p-value
@@ -2029,6 +2052,37 @@ class TestPermutationTest:
         xp_assert_equal(res.pvalue[0], ref.pvalue)
         xp_assert_equal(res.statistic[1], NaN)
         xp_assert_equal(res.pvalue[1], NaN)
+
+
+def test_null_equality_tolerance_gh27238():
+    # Mixed absolute/relative tolerance so theoretically-zero statistics
+    # still count numerical ties (gh-27238). The floor is 100 ulps of the
+    # observed dtype; the relative term dominates for |observed| >= 1.
+    observed0 = np.asarray(0.)
+    xp = array_namespace(observed0)
+    eps64 = np.finfo(np.float64).eps * 100
+
+    gamma0 = _resampling._null_equality_tolerance(observed0, xp)
+    assert_equal(gamma0, eps64)
+
+    gamma_tiny = _resampling._null_equality_tolerance(
+        np.asarray(-4.163336342344337e-17), xp)
+    assert_equal(gamma_tiny, eps64)
+
+    gamma_one = _resampling._null_equality_tolerance(np.asarray(1.), xp)
+    assert_equal(gamma_one, eps64)
+
+    gamma_large = _resampling._null_equality_tolerance(np.asarray(1e6), xp)
+    assert_allclose(gamma_large, eps64 * 1e6)
+
+    observed32 = np.asarray(0., dtype=np.float32)
+    gamma32 = _resampling._null_equality_tolerance(
+        observed32, array_namespace(observed32))
+    assert_allclose(gamma32, np.finfo(np.float32).eps * 100)
+
+    gamma_int = _resampling._null_equality_tolerance(
+        np.asarray(0, dtype=int), xp)
+    assert_equal(gamma_int, 0)
 
 
 def test_all_partitions_concatenated():

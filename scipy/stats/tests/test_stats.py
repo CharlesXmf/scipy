@@ -637,6 +637,18 @@ class TestPearsonr:
             assert_equal(res2.statistic, res.statistic)
             assert_equal(res2.pvalue, res.pvalue)
 
+    @pytest.mark.parametrize('y', ([0, 0, 2, 0, 1, 1], [0, 1, 1, 2, 0, 0]))
+    def test_permutation_pvalue_zero_correlation_gh27238(self, y):
+        # When the correlation is exactly zero, rounding can make the observed
+        # statistic slightly negative or positive depending on observation
+        # order. The two-sided permutation p-value should still be 1.
+        # See gh-27238.
+        x = [0, 0, 0, 1, 1, 1]
+        method = stats.PermutationMethod(n_resamples=np.inf)
+        res = stats.pearsonr(x, y, method=method)
+        assert_allclose(res.statistic, 0, atol=1e-15)
+        assert_equal(res.pvalue, 1.0)
+
     @pytest.mark.slow
     @pytest.mark.parametrize('alternative', ('less', 'greater', 'two-sided'))
     def test_bootstrap_ci(self, alternative):
