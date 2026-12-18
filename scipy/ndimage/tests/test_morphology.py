@@ -2532,6 +2532,40 @@ class TestNdimageMorphology:
                                               [9, 9, 9, 8, 8]]),
         )
 
+    @make_xp_test_case(
+        ndimage.grey_dilation, ndimage.grey_erosion,
+        ndimage.grey_opening, ndimage.grey_closing,
+        ndimage.white_tophat, ndimage.black_tophat,
+        ndimage.morphological_gradient, ndimage.morphological_laplace,
+    )
+    @pytest.mark.parametrize(
+        'func',
+        [
+            make_xp_pytest_param(ndimage.grey_dilation),
+            make_xp_pytest_param(ndimage.grey_erosion),
+            make_xp_pytest_param(ndimage.grey_opening),
+            make_xp_pytest_param(ndimage.grey_closing),
+            make_xp_pytest_param(ndimage.white_tophat),
+            make_xp_pytest_param(ndimage.black_tophat),
+            make_xp_pytest_param(ndimage.morphological_gradient),
+            make_xp_pytest_param(ndimage.morphological_laplace),
+        ]
+    )
+    @pytest.mark.parametrize('with_structure', [False, True])
+    def test_grey_morphology_all_zero_footprint(self, xp, func, with_structure):
+        # regression test for gh-27252: an all-zero footprint segfaulted when
+        # structure was also given, instead of raising like the structure=None
+        # path (gh-6876).
+        array = xp.asarray([[3, 2, 5, 1, 4],
+                            [7, 6, 9, 3, 5],
+                            [5, 8, 3, 7, 1]])
+        footprint = xp.asarray(np.zeros((3, 3), dtype=bool))
+        kwargs = dict(footprint=footprint)
+        if with_structure:
+            kwargs['structure'] = xp.asarray(np.zeros((3, 3)))
+        with assert_raises(ValueError, match="All-zero footprint is not supported"):
+            func(array, **kwargs)
+
     @make_xp_test_case(ndimage.grey_opening)
     def test_grey_opening01(self, xp):
         array = xp.asarray([[3, 2, 5, 1, 4],
