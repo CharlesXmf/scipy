@@ -336,10 +336,10 @@ def _arg_wlen_as_expected(value):
         # supplied by the user
         value = -1
     elif 1 < value:
-        # Round up to a positive integer
-        if isinstance(value, float):
-            value = math.ceil(value)
-        value = np.intp(value)
+        # Round up to a positive integer. numpy floating scalars are not
+        # subclasses of Python float, so always ceil rather than checking
+        # isinstance(..., float).
+        value = np.intp(math.ceil(value))
     else:
         raise ValueError(f'`wlen` must be larger than 1, was {value}')
     return value

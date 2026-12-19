@@ -10,6 +10,7 @@ from numpy.testing import assert_equal, \
 from scipy.sparse import coo_array, csc_array, random_array, sparray, issparse
 
 from scipy.io import hb_read, hb_write
+from scipy.io._harwell_boeing.hb import HBInfo
 
 
 SIMPLE = """\
@@ -56,6 +57,23 @@ class TestHBReader:
         with pytest.deprecated_call(match="The default value for `spmatrix"):
             m = hb_read(StringIO(SIMPLE))  # default
             assert issparse(m) and not isinstance(m, sparray)
+
+    def test_header_first_line_exactly_72_characters(self):
+        # gh-27282: a 72-character first line is a full title with an empty
+        # key and must be accepted ("at least 72 characters").
+        title = "Example matrix".ljust(72, "-")
+        rest = [
+            "%14d%14d%14d%14d" % (4, 1, 1, 2),
+            "RUA" + " " * 11 + "%14d%14d%14d%14d" % (3, 3, 5, 0),
+            "(16I5)          (16I5)          (5E16.8)",
+        ]
+        info = HBInfo.from_file(StringIO("\n".join([title] + rest) + "\n"))
+        assert_equal(info.title, title)
+        assert_equal(info.key, "")
+        info80 = HBInfo.from_file(
+            StringIO("\n".join([title + "KEY12345"] + rest) + "\n")
+        )
+        assert_equal(info80.key, "KEY12345")
 
 
 class TestHBReadWrite:

@@ -12,7 +12,7 @@ from numpy.testing import (assert_array_almost_equal,
 from pytest import raises as assert_raises
 
 from scipy.io.arff import loadarff
-from scipy.io.arff._arffread import read_header, ParseArffError
+from scipy.io.arff._arffread import read_header, ParseArffError, tokenize_attribute
 
 
 data_path = pjoin(os.path.dirname(__file__), 'data')
@@ -419,3 +419,26 @@ class TestQuotedNominalSpaces:
 
         assert_array_equal(self.data["age"], age_expected)
         assert_array_equal(self.data["smoker"], smoker_expected)
+
+
+class TestQuotedAttributeName:
+    def test_one_character_quoted_name(self):
+        # gh-27282: '(..+)' required two characters between quotes, so a
+        # one-character quoted name kept its quotes.
+        attr, _ = tokenize_attribute(iter([0] * 10), "@attribute 'a' real")
+        assert_equal(attr.name, 'a')
+        attr, _ = tokenize_attribute(iter([0] * 10), "@attribute 'ab' real")
+        assert_equal(attr.name, 'ab')
+
+    def test_one_character_quoted_name_loadarff(self):
+        arff = StringIO(
+            "@relation t\n"
+            "@attribute 'a' real\n"
+            "@attribute 'ab' real\n"
+            "@data\n"
+            "1.0,2.0\n"
+        )
+        data, meta = loadarff(arff)
+        assert_equal(list(meta.names()), ['a', 'ab'])
+        assert_equal(data['a'][0], 1.0)
+        assert_equal(data['ab'][0], 2.0)

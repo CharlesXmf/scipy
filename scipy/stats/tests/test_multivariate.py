@@ -1006,6 +1006,18 @@ class TestMultivariateNormal:
         sample = u.rvs(N)
         assert_equal(sample.shape, (N, ))
 
+    def test_rvs_size_zero_with_covariance(self):
+        # gh-27282: size=0 must yield zero samples, not one, when cov is a
+        # Covariance object (the non-PSD branch used `size or tuple()`).
+        mean = [0, 0, 0]
+        cov_obj = Covariance.from_diagonal([1, 1, 1])
+        x = multivariate_normal.rvs(mean=mean, cov=cov_obj, size=0,
+                                    random_state=20261216)
+        y = multivariate_normal.rvs(mean=mean, cov=np.eye(3), size=0,
+                                    random_state=20261216)
+        assert_equal(x.shape, (0, 3))
+        assert_equal(y.shape, (0, 3))
+
     def test_large_sample(self):
         # Generate large sample and compare sample mean and sample covariance
         # with mean and covariance matrix.

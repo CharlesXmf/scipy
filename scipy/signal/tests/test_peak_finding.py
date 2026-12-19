@@ -22,6 +22,7 @@ from scipy.signal._peak_finding import (
     _unpack_condition_args,
     _reduce_condition_args,
     _identify_ridge_lines,
+    _arg_wlen_as_expected,
 )
 from scipy.signal.windows import gaussian
 from scipy.signal._peak_finding_utils import _local_maxima_1d, PeakPropertyWarning
@@ -522,6 +523,15 @@ class TestPeakProminences:
                 peak_prominences(xp.asarray([1, 0, 2]), xp.asarray([p]))
         with warns(PeakPropertyWarning, match=msg):
             peak_prominences(xp.asarray([0, 1, 1, 1, 0]), xp.asarray([2]), wlen=2)
+
+
+def test_arg_wlen_as_expected_numpy_floating():
+    # gh-27282: numpy.float32 is not a subclass of Python float, so the helper
+    # truncated instead of rounding up, and could return a length of 1.
+    assert _arg_wlen_as_expected(np.float32(3.1)) == np.intp(4)
+    assert _arg_wlen_as_expected(np.float32(1.5)) == np.intp(2)
+    assert _arg_wlen_as_expected(3.1) == np.intp(4)
+    assert _arg_wlen_as_expected(5) == np.intp(5)
 
 
 @make_xp_test_case(peak_widths)

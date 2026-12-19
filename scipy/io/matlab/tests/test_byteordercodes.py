@@ -26,4 +26,7 @@ def test_to_numpy():
         assert_(sibc.to_numpy_code(code) == '<')
     for code in ('big', '>', 'b', 'B', 'be'):
         assert_(sibc.to_numpy_code(code) == '>')
+    # Short 's'/'S' aliases must match after lower-casing (gh-27282).
+    for code in ('s', 'S', 'swapped'):
+        assert_(sibc.to_numpy_code(code) == sibc.swapped_code)
     assert_raises(ValueError, sibc.to_numpy_code, 'silly string')
