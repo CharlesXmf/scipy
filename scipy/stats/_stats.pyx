@@ -472,39 +472,50 @@ cdef double _Phi(double z) noexcept nogil:
     return 0.5 * math.erfc(-z * inv_sqrt_2)
 
 
-cdef double _pow_diff(double a, double b, double p) noexcept nogil:
-    """Return a**p - b**p for a >= b >= 0, avoiding cancellation when a ≈ b."""
-    cdef double d, ratio, bp
-    if a <= 0.0:
+cdef double _exp_clipped(double logp) noexcept nogil:
+    """exp(logp) that underflows to 0 rather than overflowing to inf."""
+    if (not math.isfinite(logp)) or (logp < -745.0):
         return 0.0
-    if b <= 0.0:
-        return math.exp(p * math.log(a))
-    d = a - b
-    if d <= 0.0:
-        return 0.0
-    # a**p - b**p = b**p * expm1(p * log(a/b))
-    # log(a/b) = log1p((a-b)/b) is accurate when a ≈ b.
-    ratio = d / b
-    if (ratio != ratio) or (ratio > 1e300):  # NaN or overflow
-        return math.exp(p * math.log(a))
-    bp = math.exp(p * math.log(b))
-    return bp * math.expm1(p * math.log1p(ratio))
+    if logp > 709.0:
+        return INFINITY
+    return math.exp(logp)
 
 
 cdef double _studentized_range_sf_factor(double z, double qs, double p) noexcept nogil:
     """Complementary inner factor of the studentized range CDF integrand.
 
-    Equals Phi(-z)**p - (Phi(z + qs) - Phi(z))**p. Using
-    Phi(-z) - (Phi(z + qs) - Phi(z)) = Phi(-(z + qs)) avoids cancellation
-    in the two Phi terms when evaluating the difference of powers.
+    Equals a**p - (a - d)**p with a = Phi(-z) and d = Phi(-(z + qs)).
+    Formed from log_ndtr so the far tail does not underflow, and without
+    subtracting two nearly-equal powers (that residual is ~1e-16 and would
+    dominate the true ~1e-76 integrand).
     """
-    cdef double a, d, b
-    a = _Phi(-z)
-    d = _Phi(-(z + qs))
-    b = a - d
-    if b < 0.0:
-        b = 0.0
-    return _pow_diff(a, b, p)
+    cdef double log_a, log_d, log_d_over_a, da, ap, log_term
+    if qs <= 0.0:
+        return 0.0
+    log_a = cs.log_ndtr(-z)
+    log_d = cs.log_ndtr(-(z + qs))
+    log_d_over_a = log_d - log_a
+
+    # d >= a: qs ~ 0, or both log_ndtr saturated at 0 (z far left, Phi=1).
+    # Then b = a - d = 0 and the factor is a**p, not 0.
+    if (not math.isfinite(log_d_over_a)) or (log_d_over_a >= 0.0):
+        return _exp_clipped(p * log_a)
+
+    # First-order p * a**(p-1) * d when d << a, or when a**p underflows.
+    # e^{-40} ~ 4e-18, well below float64 relative precision.
+    if log_d_over_a < -40.0:
+        log_term = math.log(p) + (p - 1.0) * log_a + log_d
+        return _exp_clipped(log_term)
+
+    da = math.exp(log_d_over_a)  # d/a in (0, 1)
+    if da >= 1.0:
+        return _exp_clipped(p * log_a)
+    ap = _exp_clipped(p * log_a)
+    if ap == 0.0:
+        log_term = math.log(p) + (p - 1.0) * log_a + log_d
+        return _exp_clipped(log_term)
+    # a**p * (1 - (1 - d/a)**p)
+    return ap * (-math.expm1(p * math.log1p(-da)))
 
 
 cpdef double _studentized_range_cdf_logconst(double k, double df) noexcept:
@@ -557,6 +568,7 @@ cdef double _studentized_range_sf(int n, double[2] integration_var,
     # Complementary form of the Batista et al. CDF integrand [2]: replace
     # (Phi(z + q s) - Phi(z))^{k-1} with Phi(-z)^{k-1} minus that term, so
     # the double integral is the survival function rather than 1 - CDF.
+    cdef double q, k, df, log_cdf_const, s, z, fac, log_terms
     q = (<double *> user_data)[0]
     k = (<double *> user_data)[1]
     df = (<double *> user_data)[2]
@@ -567,20 +579,28 @@ cdef double _studentized_range_sf(int n, double[2] integration_var,
     if s <= 0.0:
         return 0.0
 
+    fac = _studentized_range_sf_factor(z, q * s, k - 1)
+    if (not math.isfinite(fac)) or (fac <= 0.0):
+        return 0.0
     log_terms = (log_cdf_const
                  + (df - 1) * math.log(s)
                  - (df * s * s / 2)
-                 + _logphi(z))
-
-    return math.exp(log_terms) * _studentized_range_sf_factor(z, q * s, k - 1)
+                 + _logphi(z)
+                 + math.log(fac))
+    return _exp_clipped(log_terms)
 
 
 cdef double _studentized_range_sf_asymptotic(double z, void *user_data) noexcept nogil:
     # Complementary form of Lund, Lund equation (2) [4].
+    cdef double q, k, fac, log_terms
     q = (<double *> user_data)[0]
     k = (<double *> user_data)[1]
 
-    return k * _phi(z) * _studentized_range_sf_factor(z, q, k - 1)
+    fac = _studentized_range_sf_factor(z, q, k - 1)
+    if (not math.isfinite(fac)) or (fac <= 0.0):
+        return 0.0
+    log_terms = math.log(k) + _logphi(z) + math.log(fac)
+    return _exp_clipped(log_terms)
 
 
 cdef double _studentized_range_pdf(int n, double[2] integration_var,

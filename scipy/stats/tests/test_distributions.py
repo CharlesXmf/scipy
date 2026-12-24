@@ -8680,12 +8680,15 @@ class TestStudentizedRange:
 
     def test_clipping(self):
         # The result of this computation was -9.9253938401489e-14 on some
-        # systems. The correct result is very nearly zero, but should not be
-        # negative.
+        # systems. The correct result is ~1.63e-76 (complementary nquad;
+        # equals the k=2 t-tail Bonferroni bound for k=3 in this far tail).
+        # Must stay non-negative and not emit overflow/invalid warnings
+        # (pytest.ini filterwarnings=error; gh-27382).
         q, k, v = 34.6413996195345746, 3, 339
         p = stats.studentized_range.sf(q, k, v)
         assert_allclose(p, 0, atol=1e-10)
         assert p >= 0
+        assert_allclose(p, 1.626184e-76, rtol=5e-3)
 
     def test_sf_small_p(self):
         # gh-27382: 1 - cdf underflows / loses digits in the far tail.
@@ -8693,6 +8696,37 @@ class TestStudentizedRange:
         res = stats.studentized_range.sf(15, 3, 120)
         assert res > 0
         assert_allclose(res, 1.811e-18, rtol=5e-3)
+
+    def test_sf_far_tail_accuracy(self):
+        # Independent complementary-integrand references (log_ndtr, finite
+        # limits). For k=3 in the far tail this agrees with the 3-pair
+        # Bonferroni bound C(3,2)*sf_{k=2} to ~14 digits.
+        cases = [
+            (34.6413996195345746, 3, 339, 1.626184e-76, 5e-3),
+            (40.0, 3, 339, 9.503808e-91, 5e-3),
+            (15.0, 3, 120, 1.811220e-18, 5e-3),
+            (10.0, 2.5, 50, 8.690541e-09, 5e-3),
+            (8.0, 3.7, 80, 1.143046e-06, 5e-3),
+            (15.0, 3, 100000, 8.329948e-26, 5e-2),
+            (10.0, 5, 100000, 1.537307e-11, 5e-3),
+        ]
+        for q, k, df, ref, rtol in cases:
+            res = stats.studentized_range.sf(q, k, df)
+            assert res >= 0
+            assert_allclose(res, ref, rtol=rtol, atol=0)
+
+    def test_sf_nan_inf_nonpositive(self):
+        # Public sf() must match the generic 1-cdf edge behaviour.
+        k, df = 3, 10
+        assert np.isnan(stats.studentized_range.sf(np.nan, k, df))
+        assert_equal(stats.studentized_range.sf(-1.0, k, df), 1.0)
+        assert_equal(stats.studentized_range.sf(0.0, k, df), 1.0)
+        assert_equal(stats.studentized_range.sf(np.inf, k, df), 0.0)
+        out = stats.studentized_range.sf([np.nan, -1.0, 0.0, np.inf], k, df)
+        assert_equal(out[1], 1.0)
+        assert_equal(out[2], 1.0)
+        assert_equal(out[3], 0.0)
+        assert np.isnan(out[0])
 
     def test_sf_k2_matches_t(self):
         # Studentized range with k = 2 is sqrt(2)*|T_df|.

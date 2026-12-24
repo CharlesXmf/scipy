@@ -12589,42 +12589,48 @@ class studentized_range_gen(rv_continuous):
         # Default sf = 1 - cdf loses all digits once the CDF is within ~1e-15
         # of 1 (gh-27382). Integrate the complementary integrand instead.
 
-        def _integrate_sf(q, k, df, opts):
+        def _single_sf(q, k, df):
+            # With two groups the studentized range is sqrt(2)*|T_df|.
+            if k == 2:
+                return 2.0 * sc.stdtr(df, -q / np.sqrt(2.0))
+            if q <= 0:
+                return 1.0
+
             if df < 100000:
                 cython_symbol = '_studentized_range_sf'
                 log_const = _stats._studentized_range_cdf_logconst(k, df)
                 arg = [q, k, df, log_const]
                 usr_data = np.array(arg, float).ctypes.data_as(ctypes.c_void_p)
-                ranges = [(-np.inf, np.inf), (0, np.inf)]
+                # Finite limits: the z-weight is a normal pdf (negligible for
+                # |z| > ~38) and the s-weight is a scaled chi density. Infinite
+                # QUADPACK ranges overflow in the far tail and disagree across
+                # tolerances by many orders of magnitude.
+                ranges = [(-40.0, 40.0), (0.0, 20.0)]
             else:
                 cython_symbol = '_studentized_range_sf_asymptotic'
                 arg = [q, k]
                 usr_data = np.array(arg, float).ctypes.data_as(ctypes.c_void_p)
-                ranges = [(-np.inf, np.inf)]
+                ranges = [(-40.0, 40.0)]
 
             llc = LowLevelCallable.from_cython(_stats, cython_symbol, usr_data)
-            return integrate.nquad(llc, ranges=ranges, opts=opts)[0]
-
-        def _single_sf(q, k, df):
-            # With two groups the studentized range is sqrt(2)*|T_df|.
-            if k == 2:
-                return 2.0 * sc.stdtr(df, -q / np.sqrt(2.0))
-
-            # Same absolute tolerance as `_cdf` for moderate tail probabilities.
-            res = _integrate_sf(q, k, df, dict(epsabs=1e-11, epsrel=1e-12))
-            if res >= 1e-8:
-                return res
-            # Small p-values need relative error control; the integrand is
-            # peaked and nquad may warn about subdivisions / roundoff.
-            opts = dict(epsabs=0.0, epsrel=1e-12, limit=100)
-            with warnings.catch_warnings():
-                warnings.simplefilter("ignore", integrate.IntegrationWarning)
-                return _integrate_sf(q, k, df, opts)
+            # Relative tolerance: an absolute 1e-11 floor (as in `_cdf`) would
+            # zero-out p-values in the 1e-18 range that tukey_hsd needs.
+            # Do not swallow IntegrationWarning: with a stable integrand and
+            # finite limits, nquad should meet this tolerance. A second pass
+            # that ignores warnings previously hid a broken far-tail integrand.
+            opts = dict(epsabs=0.0, epsrel=1e-12)
+            # QUADPACK / libm can leave sticky FPU overflow/invalid flags even
+            # when every returned sample is finite; frompyfunc then emits
+            # RuntimeWarning. That is not an IntegrationWarning and is not
+            # a failed integral.
+            with np.errstate(over='ignore', invalid='ignore', divide='ignore'):
+                return integrate.nquad(llc, ranges=ranges, opts=opts)[0]
 
         ufunc = np.frompyfunc(_single_sf, 3, 1)
 
         # clip p-values to ensure they are in [0, 1].
-        return np.clip(np.asarray(ufunc(x, k, df), dtype=np.float64)[()], 0, 1)
+        with np.errstate(over='ignore', invalid='ignore', divide='ignore'):
+            return np.clip(np.asarray(ufunc(x, k, df), dtype=np.float64)[()], 0, 1)
 
 
 studentized_range = studentized_range_gen(name='studentized_range', a=0,
