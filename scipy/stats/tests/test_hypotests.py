@@ -1894,6 +1894,18 @@ class TestTukeyHSD:
         assert_allclose(res_ttest.pvalue, res_tukey.pvalue[0, 1])
         assert_allclose(res_ttest.pvalue, res_tukey.pvalue[1, 0])
 
+    def test_2_args_ttest_small_p(self):
+        # gh-27382: well-separated groups used to yield tukey_hsd p-values of
+        # ~1e-15 or 0, while ttest_ind (equivalent for two groups) is accurate.
+        a = [1.0, 1.1, 0.9, 1.05, 0.97, 1.02, 1.01, 0.98]
+        b = [3.0, 3.1, 2.9, 3.05, 2.97, 3.02, 3.01, 2.98]
+        for n in (1, 3):
+            res_tukey = stats.tukey_hsd(a * n, b * n)
+            res_ttest = stats.ttest_ind(a * n, b * n)
+            assert_allclose(res_tukey.pvalue[0, 1], res_ttest.pvalue, rtol=1e-12)
+            assert_allclose(res_tukey.pvalue[1, 0], res_ttest.pvalue, rtol=1e-12)
+            assert res_tukey.pvalue[0, 1] > 0
+
 
 class TestGamesHowell:
     # data with unequal variances

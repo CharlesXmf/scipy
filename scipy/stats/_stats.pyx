@@ -472,6 +472,41 @@ cdef double _Phi(double z) noexcept nogil:
     return 0.5 * math.erfc(-z * inv_sqrt_2)
 
 
+cdef double _pow_diff(double a, double b, double p) noexcept nogil:
+    """Return a**p - b**p for a >= b >= 0, avoiding cancellation when a ≈ b."""
+    cdef double d, ratio, bp
+    if a <= 0.0:
+        return 0.0
+    if b <= 0.0:
+        return math.exp(p * math.log(a))
+    d = a - b
+    if d <= 0.0:
+        return 0.0
+    # a**p - b**p = b**p * expm1(p * log(a/b))
+    # log(a/b) = log1p((a-b)/b) is accurate when a ≈ b.
+    ratio = d / b
+    if (ratio != ratio) or (ratio > 1e300):  # NaN or overflow
+        return math.exp(p * math.log(a))
+    bp = math.exp(p * math.log(b))
+    return bp * math.expm1(p * math.log1p(ratio))
+
+
+cdef double _studentized_range_sf_factor(double z, double qs, double p) noexcept nogil:
+    """Complementary inner factor of the studentized range CDF integrand.
+
+    Equals Phi(-z)**p - (Phi(z + qs) - Phi(z))**p. Using
+    Phi(-z) - (Phi(z + qs) - Phi(z)) = Phi(-(z + qs)) avoids cancellation
+    in the two Phi terms when evaluating the difference of powers.
+    """
+    cdef double a, d, b
+    a = _Phi(-z)
+    d = _Phi(-(z + qs))
+    b = a - d
+    if b < 0.0:
+        b = 0.0
+    return _pow_diff(a, b, p)
+
+
 cpdef double _studentized_range_cdf_logconst(double k, double df) noexcept:
     """Evaluates log of constant terms in the cdf integrand"""
     cdef double log_2 = 0.6931471805599453
@@ -515,6 +550,37 @@ cdef double _studentized_range_cdf_asymptotic(double z, void *user_data) noexcep
     k = (<double *> user_data)[1]
 
     return k * _phi(z) * math.pow(_Phi(z + q) - _Phi(z), k - 1)
+
+
+cdef double _studentized_range_sf(int n, double[2] integration_var,
+                                  void *user_data) noexcept nogil:
+    # Complementary form of the Batista et al. CDF integrand [2]: replace
+    # (Phi(z + q s) - Phi(z))^{k-1} with Phi(-z)^{k-1} minus that term, so
+    # the double integral is the survival function rather than 1 - CDF.
+    q = (<double *> user_data)[0]
+    k = (<double *> user_data)[1]
+    df = (<double *> user_data)[2]
+    log_cdf_const = (<double *> user_data)[3]
+
+    s = integration_var[1]
+    z = integration_var[0]
+    if s <= 0.0:
+        return 0.0
+
+    log_terms = (log_cdf_const
+                 + (df - 1) * math.log(s)
+                 - (df * s * s / 2)
+                 + _logphi(z))
+
+    return math.exp(log_terms) * _studentized_range_sf_factor(z, q * s, k - 1)
+
+
+cdef double _studentized_range_sf_asymptotic(double z, void *user_data) noexcept nogil:
+    # Complementary form of Lund, Lund equation (2) [4].
+    q = (<double *> user_data)[0]
+    k = (<double *> user_data)[1]
+
+    return k * _phi(z) * _studentized_range_sf_factor(z, q, k - 1)
 
 
 cdef double _studentized_range_pdf(int n, double[2] integration_var,

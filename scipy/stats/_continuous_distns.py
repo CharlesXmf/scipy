@@ -12417,6 +12417,9 @@ class studentized_range_gen(rv_continuous):
     degrees of freedom) is used to compute the cumulative distribution
     function [4]_ and probability distribution function.
 
+    The survival function is computed by integrating the complementary
+    (upper-tail) integrand, so small p-values remain accurate.
+
     %(after_notes)s
 
     References
@@ -12578,6 +12581,47 @@ class studentized_range_gen(rv_continuous):
             return integrate.nquad(llc, ranges=ranges, opts=opts)[0]
 
         ufunc = np.frompyfunc(_single_cdf, 3, 1)
+
+        # clip p-values to ensure they are in [0, 1].
+        return np.clip(np.asarray(ufunc(x, k, df), dtype=np.float64)[()], 0, 1)
+
+    def _sf(self, x, k, df):
+        # Default sf = 1 - cdf loses all digits once the CDF is within ~1e-15
+        # of 1 (gh-27382). Integrate the complementary integrand instead.
+
+        def _integrate_sf(q, k, df, opts):
+            if df < 100000:
+                cython_symbol = '_studentized_range_sf'
+                log_const = _stats._studentized_range_cdf_logconst(k, df)
+                arg = [q, k, df, log_const]
+                usr_data = np.array(arg, float).ctypes.data_as(ctypes.c_void_p)
+                ranges = [(-np.inf, np.inf), (0, np.inf)]
+            else:
+                cython_symbol = '_studentized_range_sf_asymptotic'
+                arg = [q, k]
+                usr_data = np.array(arg, float).ctypes.data_as(ctypes.c_void_p)
+                ranges = [(-np.inf, np.inf)]
+
+            llc = LowLevelCallable.from_cython(_stats, cython_symbol, usr_data)
+            return integrate.nquad(llc, ranges=ranges, opts=opts)[0]
+
+        def _single_sf(q, k, df):
+            # With two groups the studentized range is sqrt(2)*|T_df|.
+            if k == 2:
+                return 2.0 * sc.stdtr(df, -q / np.sqrt(2.0))
+
+            # Same absolute tolerance as `_cdf` for moderate tail probabilities.
+            res = _integrate_sf(q, k, df, dict(epsabs=1e-11, epsrel=1e-12))
+            if res >= 1e-8:
+                return res
+            # Small p-values need relative error control; the integrand is
+            # peaked and nquad may warn about subdivisions / roundoff.
+            opts = dict(epsabs=0.0, epsrel=1e-12, limit=100)
+            with warnings.catch_warnings():
+                warnings.simplefilter("ignore", integrate.IntegrationWarning)
+                return _integrate_sf(q, k, df, opts)
+
+        ufunc = np.frompyfunc(_single_sf, 3, 1)
 
         # clip p-values to ensure they are in [0, 1].
         return np.clip(np.asarray(ufunc(x, k, df), dtype=np.float64)[()], 0, 1)

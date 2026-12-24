@@ -8687,6 +8687,45 @@ class TestStudentizedRange:
         assert_allclose(p, 0, atol=1e-10)
         assert p >= 0
 
+    def test_sf_small_p(self):
+        # gh-27382: 1 - cdf underflows / loses digits in the far tail.
+        # Independent upper-tail integration gives about 1.81e-18.
+        res = stats.studentized_range.sf(15, 3, 120)
+        assert res > 0
+        assert_allclose(res, 1.811e-18, rtol=5e-3)
+
+    def test_sf_k2_matches_t(self):
+        # Studentized range with k = 2 is sqrt(2)*|T_df|.
+        q = np.array([0.5, 2.0, 4.0, 10.0, 20.0])
+        df = np.array([5.0, 10.0, 30.0, 14.0, 46.0])
+        res = stats.studentized_range.sf(q, 2, df)
+        ref = 2 * stats.t.sf(q / np.sqrt(2), df)
+        assert_allclose(res, ref, rtol=1e-12)
+        # Infinite df -> two-sided normal tail
+        q_inf = 5.0
+        res_inf = stats.studentized_range.sf(q_inf, 2, np.inf)
+        ref_inf = 2 * stats.norm.sf(q_inf / np.sqrt(2))
+        assert_allclose(res_inf, ref_inf, rtol=1e-12)
+
+    def test_sf_agrees_with_one_minus_cdf_moderate(self):
+        # Moderate p-values must stay consistent with the existing CDF path.
+        cases = [(1, 3, 10), (2, 3, 10), (3, 3, 10), (4, 10, 20), (2, 8, 120),
+                 (4, 3, np.inf)]
+        for q, k, df in cases:
+            sf = stats.studentized_range.sf(q, k, df)
+            cdf = stats.studentized_range.cdf(q, k, df)
+            assert_allclose(sf, 1 - cdf, atol=1e-12, rtol=1e-12)
+
+    def test_sf_broadcasting(self):
+        q = [1.0, 3.0]
+        res = stats.studentized_range.sf(q, 3, 10)
+        assert_equal(res.shape, (2,))
+        assert_allclose(res[0], stats.studentized_range.sf(1.0, 3, 10))
+        assert_allclose(res[1], stats.studentized_range.sf(3.0, 3, 10))
+        # CDF broadcasting is unchanged
+        cdf = stats.studentized_range.cdf(q, 3, 10)
+        assert_equal(cdf.shape, (2,))
+
 
 class TestTukeyLambda:
 
